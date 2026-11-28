@@ -1,11 +1,13 @@
 # Categorical NB counts bins instead of assuming bell curves
-
 import pandas as pd
 import numpy as np
 from sklearn.naive_bayes import CategoricalNB
 from fcbf import discretize_table, fcbf
 from sklearn.metrics import accuracy_score, f1_score, confusion_matrix
 import time
+import os
+import matplotlib.pyplot as plt
+from sklearn.metrics import accuracy_score, f1_score, confusion_matrix, classification_report
 
 train = pd.read_csv("data/processed/train.csv")
 test = pd.read_csv("data/processed/test.csv")
@@ -135,3 +137,125 @@ print("Model d: tcp only")
 print("Accuracy:", round(accuracy_score(y_test_tcp, pred_d_tcp), 4))
 print("Macro F1:", round(f1_score(y_test_tcp, pred_d_tcp, average = "macro"), 4))
 print(confusion_matrix(y_test_tcp, pred_d_tcp, labels = ["http", "smtp", "ftp"]))
+
+# FCBF picks features using the binned train data only
+start = time.perf_counter()
+selected_e, scores_e = fcbf(x_train_bin, y_train)
+fcbf_time = time.perf_counter() - start
+print("FCBF selected (all classes):", selected_e)
+
+# category counts for just the selected columns
+min_cats_e = []
+for col in selected_e:
+    min_cats_e.append(n_cat[col])
+
+model_e = CategoricalNB(min_categories = min_cats_e)
+start = time.perf_counter()
+model_e.fit(x_train_code[selected_e], y_train)
+fit_time_e = time.perf_counter() - start
+pred_e = model_e.predict(x_test_code[selected_e])
+
+print("Model e: all 4 classes")
+print("Accuracy:", round(accuracy_score(y_test, pred_e), 4))
+print("Macro F1:", round(f1_score(y_test, pred_e, average = "macro"), 4))
+print(confusion_matrix(y_test, pred_e, labels = ["dns", "http", "smtp", "ftp"]))
+
+# model e
+start = time.perf_counter()
+selected_e_tcp, scores_e_tcp = fcbf(x_train_tcp_bin, y_train_tcp)
+fcbf_time_tcp = time.perf_counter() - start
+print("FCBF selected (tcp only):", selected_e_tcp)
+
+min_cats_e_tcp = []
+for col in selected_e_tcp:
+    min_cats_e_tcp.append(n_cat_tcp[col])
+
+model_e_tcp = CategoricalNB(min_categories = min_cats_e_tcp)
+start = time.perf_counter()
+model_e_tcp.fit(x_train_tcp_code[selected_e_tcp], y_train_tcp)
+fit_time_e_tcp = time.perf_counter() - start
+pred_e_tcp = model_e_tcp.predict(x_test_tcp_code[selected_e_tcp])
+
+print("Model e: tcp only")
+print("Accuracy:", round(accuracy_score(y_test_tcp, pred_e_tcp), 4))
+print("Macro F1:", round(f1_score(y_test_tcp, pred_e_tcp, average = "macro"), 4))
+print(confusion_matrix(y_test_tcp, pred_e_tcp, labels = ["http", "smtp", "ftp"]))
+
+# results summary + charts
+results = []
+
+def add_result(model_name, dataset, y_true, y_pred, fit_seconds, n_features):
+    # print the per class report and save one row for the results table
+    print(model_name, "|", dataset)
+    print(classification_report(y_true, y_pred, zero_division = 0))
+
+    row = {}
+    row["model"] = model_name
+    row["dataset"] = dataset
+    row["features"] = n_features
+    row["accuracy"] = round(accuracy_score(y_true, y_pred), 4)
+    row["macro_f1"] = round(f1_score(y_true, y_pred, average = "macro", zero_division = 0), 4)
+    for service in ["dns", "http", "smtp", "ftp"]:
+        if service in list(y_true):
+            row["f1_" + service] = round(f1_score(y_true, y_pred, labels = [service], average = "macro", zero_division = 0), 4)
+        else:
+            row["f1_" + service] = ""
+    row["fit_seconds"] = round(fit_seconds, 4)
+    results.append(row)
+
+
+add_result("D: CategoricalNB", "all classes", y_test, pred_d, fit_time_d, x_train_code.shape[1])
+add_result("E: CategoricalNB + FCBF", "all classes", y_test, pred_e, fcbf_time + fit_time_e, len(selected_e))
+add_result("D: CategoricalNB", "tcp only", y_test_tcp, pred_d_tcp, fit_time_d_tcp, x_train_tcp_code.shape[1])
+add_result("E: CategoricalNB + FCBF", "tcp only", y_test_tcp, pred_e_tcp, fcbf_time_tcp + fit_time_e_tcp, len(selected_e_tcp))
+
+# interim results (baseline, A, B, C) were saved by run_nb.py, so read them instead of rerunning
+results_folder = "results/naive_bayes"
+interim_table = pd.read_csv(results_folder + "/results.csv") # run run_nb.py first, run_catnb.py reads the interim results it saves
+final_table = pd.DataFrame(results)
+all_results = pd.concat([interim_table, final_table], ignore_index = True)
+print(all_results)
+
+os.makedirs(results_folder, exist_ok = True)
+all_results.to_csv(results_folder + "/final_results.csv", index = False)
+
+model_names = ["Majority baseline", "A: raw", "B: log", "C: FCBF + log", "D: CategoricalNB", "E: CategoricalNB + FCBF"]
+short_names = ["Baseline", "A: raw", "B: log", "C: FCBF\n+ log", "D: CatNB", "E: CatNB\n+ FCBF"]
+all_scores = []
+tcp_scores = []
+for name in model_names:
+    for i in range(len(all_results)):
+        row = all_results.iloc[i]
+        if row["model"] == name and row["dataset"] == "all classes":
+            all_scores.append(row["macro_f1"])
+        if row["model"] == name and row["dataset"] == "tcp only":
+            tcp_scores.append(row["macro_f1"])
+
+positions = np.arange(len(model_names))
+width = 0.40
+
+fig, ax = plt.subplots(figsize = (12, 6.5))
+bars_all = ax.bar(positions - width / 2, all_scores, width, label = "All 4 classes", color = "#098eb7")
+bars_tcp = ax.bar(positions + width / 2, tcp_scores, width, label = "TCP only (no DNS)", color = "#09b731")
+
+# write each score on top of its bar
+for bar in list(bars_all) + list(bars_tcp):
+    ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.01,
+            f"{bar.get_height():.2f}", ha = "center", fontsize = 14)
+
+ax.set_title("Naive Bayes models: macro F1 on the UNSW-NB15 test set", fontsize = 20)
+ax.set_xlabel("Model (A to C interim, D and E final)", fontsize = 18)
+ax.set_ylabel("Macro F1 (higher score is better)", fontsize = 18)
+ax.set_xticks(positions)
+ax.set_xticklabels(short_names, fontsize = 16)
+ax.set_ylim(0, 1.12)
+ax.tick_params(axis = "y", labelsize = 16)
+ax.legend(fontsize = 16, loc = "upper left")
+ax.spines["top"].set_visible(False)
+ax.spines["right"].set_visible(False)
+ax.grid(axis = "y", alpha = 0.3)
+ax.set_axisbelow(True)
+
+fig.tight_layout()
+fig.savefig(results_folder + "/final_macro_f1.png", dpi = 200)
+print("Saved results to", results_folder)
