@@ -5,6 +5,7 @@ import numpy as np
 from sklearn.naive_bayes import CategoricalNB
 from fcbf import discretize_table, fcbf
 from sklearn.metrics import accuracy_score, f1_score, confusion_matrix
+import time
 
 train = pd.read_csv("data/processed/train.csv")
 test = pd.read_csv("data/processed/test.csv")
@@ -59,3 +60,78 @@ print("Max values in a column:", x_train_bin.nunique().max())
 print("Missing values in test:", x_test_bin.isna().sum().sum(), x_test_tcp_bin.isna().sum().sum())
 
 print(x_train_bin[["sbytes", "dur", "sttl", "state_FIN"]].head(3))
+
+# turn bins into category numbers
+def encode_categories(train_bin, test_bin):
+    # renumbers every column as 0, 1, 2, ... using the values in train
+    train_codes = pd.DataFrame(index = train_bin.index)
+    test_codes = pd.DataFrame(index = test_bin.index)
+    n_categories = {}
+
+    for col in train_bin.columns:
+        # smallest to largest
+        values = sorted(train_bin[col].unique())
+
+        # give each value a number
+        value_to_code = {}
+        for i in range(len(values)):
+            value_to_code[values[i]] = i
+
+        train_codes[col] = train_bin[col].map(value_to_code)
+
+        # a test value is never seen in train, it gets one extra unseen code
+        unseen_code = len(values)
+        test_mapped = test_bin[col].map(value_to_code)
+        unseen_count = test_mapped.isna().sum()
+        if unseen_count > 0:
+            print("  unseen in test:", col, unseen_count, "rows")
+        test_codes[col] = test_mapped.fillna(unseen_code).astype(int)
+
+        # how many categories this column has, including the unseen one
+        n_categories[col] = len(values) + 1
+
+    return train_codes, test_codes, n_categories
+
+
+print("All classes:")
+x_train_code, x_test_code, n_cat = encode_categories(x_train_bin, x_test_bin)
+print("TCP only:")
+x_train_tcp_code, x_test_tcp_code, n_cat_tcp = encode_categories(x_train_tcp_bin, x_test_tcp_bin)
+
+print("sttl values in train:", sorted(x_train_bin["sttl"].unique()))
+print("sttl codes in train:", sorted(x_train_code["sttl"].unique()))
+print("smallest code:", x_train_code.min().min(), "| largest code:", x_train_code.max().max())
+print(x_train_code[["sbytes", "dur", "sttl", "state_FIN"]].head(3))
+
+# how many categories each column has
+min_cats = []
+for col in x_train_code.columns:
+    min_cats.append(n_cat[col])
+
+# model d
+model_d = CategoricalNB(min_categories = min_cats)
+start = time.perf_counter()
+model_d.fit(x_train_code, y_train)
+fit_time_d = time.perf_counter() - start
+pred_d = model_d.predict(x_test_code)
+
+print("Model d: all 4 classes")
+print("Accuracy:", round(accuracy_score(y_test, pred_d), 4))
+print("Macro F1:", round(f1_score(y_test, pred_d, average = "macro"), 4))
+print(confusion_matrix(y_test, pred_d, labels = ["dns", "http", "smtp", "ftp"]))
+
+# model d TCP only
+min_cats_tcp = []
+for col in x_train_tcp_code.columns:
+    min_cats_tcp.append(n_cat_tcp[col])
+
+model_d_tcp = CategoricalNB(min_categories = min_cats_tcp)
+start = time.perf_counter()
+model_d_tcp.fit(x_train_tcp_code, y_train_tcp)
+fit_time_d_tcp = time.perf_counter() - start
+pred_d_tcp = model_d_tcp.predict(x_test_tcp_code)
+
+print("Model d: tcp only")
+print("Accuracy:", round(accuracy_score(y_test_tcp, pred_d_tcp), 4))
+print("Macro F1:", round(f1_score(y_test_tcp, pred_d_tcp, average = "macro"), 4))
+print(confusion_matrix(y_test_tcp, pred_d_tcp, labels = ["http", "smtp", "ftp"]))
