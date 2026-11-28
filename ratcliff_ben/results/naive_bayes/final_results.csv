@@ -1,0 +1,13 @@
+model,dataset,features,accuracy,macro_f1,f1_dns,f1_http,f1_smtp,f1_ftp,fit_seconds
+Majority baseline,all classes,39,0.362,0.1329,0.5316,0.0,0.0,0.0,0.0061
+A: raw,all classes,39,0.5086,0.4744,0.9995,0.0964,0.5353,0.2663,0.0218
+B: log,all classes,39,0.9555,0.9183,1.0,0.9546,0.9897,0.7289,0.0228
+C: FCBF + log,all classes,4,0.981,0.9654,1.0,0.9803,0.9905,0.891,1.2537
+Majority baseline,tcp only,37,0.7423,0.284,,0.8521,0.0,0.0,0.0035
+A: raw,tcp only,37,0.2307,0.2995,,0.0965,0.5351,0.267,0.0105
+B: log,tcp only,37,0.9101,0.847,,0.9422,0.9913,0.6077,0.0089
+C: FCBF + log,tcp only,3,0.8563,0.6381,,0.9119,0.9897,0.0129,0.6685
+D: CategoricalNB,all classes,39,0.9888,0.9816,1.0,0.9884,0.9976,0.9403,0.0272
+E: CategoricalNB + FCBF,all classes,4,0.9659,0.9403,1.0,0.967,0.9753,0.8189,0.8605
+D: CategoricalNB,tcp only,37,0.9828,0.9762,,0.9886,0.9984,0.9416,0.0138
+E: CategoricalNB + FCBF,tcp only,3,0.9168,0.8445,,0.9469,0.9882,0.5985,0.3535
